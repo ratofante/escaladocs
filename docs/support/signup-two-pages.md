@@ -256,6 +256,7 @@ Three appended columns and one `WHERE` instead of a second "seen" view: two view
 | The ten queries and the two pages' limits | `features/tracking/signup/README.md` |
 | Vocabulary (seen load, prefetch, observer) | `features/tracking/GLOSSARY.md` |
 | The onboarding tracking after the account | [Onboarding tracking](./onboarding-tracking.md) |
+| The address on every row and the browser-switch queries | [Sign-up: the address](./signup-address.md) |
 
 ## Terms
 

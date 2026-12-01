@@ -19,7 +19,7 @@ The change closes that gap with two links. The first authenticated screen after 
 
 On top of the chain there is one view, one row per account, with the sign-up device on the left, the organization in the middle and the setup milestones on the right. A Support question about a new account starts there. Questions about one brand's steps, failures and pending attempts keep going to the activity tables, as before. Questions about visits that never became an account go to the visits view, because the funnel only lists accounts.
 
-Three things to keep in mind when reading it. An empty organization means "this user created no organization", which includes invited members. The device is the device of the sign-up, not of each later step. And nothing in these tables holds an email, a phone, a name or an IP address: the chain is built on ids the system already had.
+Three things to keep in mind when reading it. An empty organization means "this user created no organization", which includes invited members. The device is the device of the sign-up, not of each later step. And nothing in these tables holds an email, a phone or a name: the chain is built on ids the system already had. The sign-up log does keep one piece of personal data, the address each request came from, but only as a lead for spotting a person who switched browser; the chain never uses it (see [Sign-up: the address](./signup-address.md)).
 
 :::
 
@@ -45,7 +45,7 @@ Migration 039 adds a partial unique index on `(clerk_user_id) WHERE event = 'acc
 
 :::info[Why this way]
 
-The alternative was matching a visit to an account by IP address and time. An IP is shared by a household or a mobile carrier, changes between the sign-up and the first screen, and is personal data we would have to store. The visitor id is already on the user's metadata, so the join is exact and stores nothing new about the person.
+The alternative was matching a visit to an account by IP address and time. An IP is shared by a household or a mobile carrier and changes between the sign-up and the first screen. The visitor id is already on the user's metadata, so the join is exact. Since migration 043 the sign-up log stores the address on every row, including `account_created`, but only for the team's browser-switch queries: the account join still never reads it.
 
 :::
 

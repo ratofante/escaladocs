@@ -19,7 +19,7 @@ trace, a file map and the terms.
 
 - **Guides**: chapter-based explanations of how the app works.
 - **[Skills](./skills/index.md)**: the Claude Code skills used around the app, what each one does and when to type its name.
-- **[Support](./support/onboarding-tracking.md)**: what Support queries to see where a new account stopped, starting with the onboarding tracking, and [the two sign-up pages](./support/signup-two-pages.md) once an ad splits its traffic between them.
+- **[Support](./support/onboarding-tracking.md)**: what Support queries to see where a new account stopped, starting with the onboarding tracking, then [the two sign-up pages](./support/signup-two-pages.md) once an ad splits its traffic between them, and [the address](./support/signup-address.md) each sign-up row keeps to spot a person who switched browser.
 
 ## Guides
 
