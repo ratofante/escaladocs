@@ -9,7 +9,7 @@ description: "What the change signup-registro-parity-visibility records on the c
 
 *After this page you can say which events each sign-up page records and from where, why a load that nobody saw no longer counts as a visit, and which query compares the two pages once the ad splits its traffic.*
 
-<small>~9 min · Built on: change `signup-registro-parity-visibility` (branch `signup-issues`, commit `045a5b527`), `features/tracking/signup/README.md`, ESC-854, ESC-872</small>
+<small>~9 min · Built on: change `signup-registro-parity-visibility` (branch `signup-issues`, commits `045a5b527` and `1dd546e32`, the second one after the staging walk of 2026-12-01), `features/tracking/signup/README.md`, ESC-854, ESC-872</small>
 
 :::tip[In simple terms]
 
@@ -53,9 +53,9 @@ Wrapping the form, or passing it a callback, would have been simpler, but any pr
 
 The companion needs two kinds of facts. The tap on Google or on the submit button has to be caught at the moment it happens, before the bot check runs, because the time between the tap and the page leaving is one of the things the ticket wants to compare. The screens after it (phone code, email code, missing data) and their errors come from somewhere else: the identity provider keeps one object in the browser for the sign-up in progress, the form writes to it, and anyone can read it.
 
-In the code, a `click` listener on the document, registered in the capture phase and passive, classifies the tapped button by the classes Clerk gives its elements (`classifyClerkTap`, `features/tracking/signup/clerk-tap.ts`): a Google button gives `method_chosen` google and `google_redirect` and arms the Google watch of section 3; the submit of the first screen gives `method_chosen` email.
+In the code, a `click` listener on the document, registered in the capture phase and passive, classifies the tapped button by the classes Clerk gives its elements (`classifyClerkTap`, `features/tracking/signup/clerk-tap.ts`): a Google button gives `method_chosen` google and `google_redirect` and arms the Google watch of section 3; the submit while the first screen is on gives `method_chosen` email. "The first screen is on" means the password field is on the page, not "there is no sign-up yet": the staging walk showed that a sign-up left by an earlier attempt in the same browser keeps a status while the form shows its first screen again.
 
-```tsx title="components/auth/classic/classic-signup-observer.tsx · L115–L127"
+```tsx title="components/auth/classic/classic-signup-observer.tsx · L124–L138"
     const onClick = (event: MouseEvent) => {
       // Read only: no preventDefault, no stopPropagation, Clerk's handler runs as before.
       const tap = classifyClerkTap(event.target);
@@ -64,14 +64,16 @@ In the code, a `click` listener on the document, registered in the capture phase
         sendSignupEvent({ page, event: 'method_chosen', method: 'google', lead });
         sendSignupEvent({ page, event: 'google_redirect', lead });
         disarmGoogle.current = watchGoogleTap({ page, lead, captchaVisible });
-      } else if (tap === 'email-submit' && statusRef.current == null) {
+      } else if (tap === 'email-submit' && firstScreenOn()) {
+        // The screen, not the sign-up's status: a sign-up left by an earlier attempt in this
+        // browser keeps a status while the form shows its first screen again.
         sendSignupEvent({ page, event: 'method_chosen', method: 'email', lead });
       }
     };
     const options = { capture: true, passive: true } as const;
 ```
 
-The steps come from the shared sign-up object, read with the same function the new page uses to decide its own screens, `nextSignUpStep`, so `verify-phone` means the same on both pages. Errors come from the object's verification fields, with the provider's code. One trap was found while building this: the hook that hands out that object, `useSignUp()`, only re-renders when the provider replaces its whole client object, and the provider updates it in place. The companion therefore also subscribes to the provider's own listener, which fires on every response of its API, and re-reads the sign-up each time.
+The steps come from the shared sign-up object, read with the same function the new page uses to decide its own screens, `nextSignUpStep`, so `verify-phone` means the same on both pages, with one exception learned on the walk: while a Google tap is pending the provider creates the sign-up before leaving, which moves the object without showing any screen, so no step is reported then. One trap was found while building this: the hook that hands out that object, `useSignUp()`, only re-renders when the provider replaces its whole client object, and the provider updates it in place. The companion therefore also subscribes to the provider's own listener, which fires on every response of its API, and re-reads the sign-up each time.
 
 ```tsx title="components/auth/classic/classic-signup-observer.tsx · L60–L71"
   const clerk = useClerk();
@@ -88,6 +90,32 @@ The steps come from the shared sign-up object, read with the same function the n
   const signUp = clerk.client?.signUp ?? contextSignUp;
 ```
 
+Errors are read from the page, not from the sign-up object. The walk showed that a wrong SMS code never lands on the object's verification error: the provider's call fails and the object stays as it was. So the companion watches the page for the provider's error elements and reports one `error` per appearance, with the screen that was running and the code `unknown`. The one error the object does carry is a failed Google step, reported with the provider's code; a grace of three seconds keeps the page reader from sending that one twice.
+
+```tsx title="components/auth/classic/classic-signup-observer.tsx · L188–L207"
+    const observer = new MutationObserver(() => {
+      const shown = document.querySelector(ERROR_SELECTOR) != null;
+      if (shown === errorOnScreen.current) return;
+      errorOnScreen.current = shown;
+      if (!shown) return;
+      // The sign-up object already reported this one, with its code.
+      if (Date.now() - resourceErrorAt.current < RESOURCE_ERROR_GRACE_MS) return;
+      const google = disarmGoogle.current != null;
+      if (google) disarm();
+      const kind = stepKindRef.current;
+      const step = google
+        ? 'google'
+        : firstScreenOn()
+          ? 'create'
+          : kind === 'verify-phone' || kind === 'verify-email'
+            ? kind
+            : kind === 'missing-fields'
+              ? 'update'
+              : 'create';
+      sendSignupEvent({ page, event: 'error', step, error_code: 'unknown', lead });
+    });
+```
+
 :::info[Why this way]
 
 Reading the tap from the sign-up object instead of the DOM would have been cleaner, but the object only changes after the bot check and the create call: the stall the ticket is about would be invisible. Clerk's element classes are a styling contract rather than an API, so a unit test builds those classes and fails if an upgrade renames them, instead of the classic page's funnel silently losing its taps.
@@ -96,7 +124,7 @@ Reading the tap from the sign-up object instead of the DOM would have been clean
 
 :::warning[Gotcha]
 
-Three things the classic page cannot report, written in the feature doc as its limits: it never sends `step_shown` `details`, because its first screen holds email, phone and password together; an error on that first screen is sent with code `unknown`, because the form's create call never reaches the shared object and the error is read from the element classes, never from its translated text; and `google_result` can be `continue`, `complete`, `transfer`, `failed` or `timeout` but never `second-factor` or `thrown`, which happen inside the provider's own callback.
+What the classic page cannot report, written in the feature doc as its limits. It never sends `step_shown` `details`, because its first screen holds email, phone and password together. Its errors carry the code `unknown`, except a failed Google step: the errors query compares the two pages on counts, not on codes. Its `google_result` can be `continue`, `complete`, `transfer`, `failed` or `timeout` but never `second-factor` or `thrown`, which happen inside the provider's own callback. And the server never sees its screens: the provider moves between them with `history.pushState` (`@clerk/nextjs`, `useAwaitablePush`), so only the return from Google renders on the server; for the phone and email code screens the companion's `step_shown` is the only record.
 
 :::
 
@@ -180,6 +208,8 @@ In the code, migration `docs/migrations/044_signup_event_visibility.sql` widens 
                                                                       AS prefetched
 ```
 
+One part of this stayed unproven on the walk: no server render with purpose `rsc-prefetch` appeared when `/sign-in` was open on a desktop. Either the page was not left on screen long enough, or Next's default prefetch of a dynamic route without a loading boundary never runs the page segment, in which case that value never fires and the desktop loads that never ran their JavaScript have another cause (an ad blocker on the beacon endpoint is the next suspect). The browser's own purpose headers are stored either way.
+
 The feature doc's funnel query (query 1) gained a `seen` column, and the doc says how to read the two pages side by side: filter the ad and keep only the visitors whose load was seen, so each row of `/sign-up` has its counterpart of `/registro` with the same device kind, and the steps in between read the same way on both (queries 2, 3, 4 and 6). A new query 10 gives, per page and device kind, how many loads were never seen against how many were, so the Instagram question can finally be answered.
 
 ```sql title="features/tracking/signup/README.md · L111–L117"
@@ -207,7 +237,7 @@ Three appended columns and one `WHERE` instead of a second "seen" view: two view
 5. **Person** · taps "Continuar con Google" inside the form. The capture-phase listener sends `method_chosen` and `google_redirect` and arms the 10-second watch; the provider's own handler runs unchanged.
 6. **Browser** · unloads for Google and `pagehide` sends `google_left`. Or, ten seconds later with no unload, an `error` `stalled` or `stalled_captcha`.
 7. **Provider** · brings the person back to `/registro/sso-callback`; the companion sends `google_return`, reads the sign-up until it settles and sends `google_result` (`continue` when the phone is missing), then `step_shown` `missing-fields`.
-8. **Person** · types the SMS code; a wrong one puts `form_code_incorrect` on the sign-up's phone verification and the companion sends `error` `verify-phone`.
+8. **Person** · types the SMS code; a wrong one makes the form show its error element and the companion sends `error` `verify-phone` with code `unknown` (the sign-up object never learns of it).
 9. **Server** · the first authenticated screen writes `account_created` with `page: 'registro'`, as before, and the organization's record follows: the onboarding tracking after the account is shared by both pages.
 
 ## Where to look
